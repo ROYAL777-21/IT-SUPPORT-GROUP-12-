@@ -11,7 +11,7 @@ import {
 import type { User } from '@react-native-firebase/auth';
 
 import {
-  getRole,
+  getAccess,
   logOut as logOutService,
   observeAuth,
   signIn as signInService,
@@ -30,6 +30,10 @@ export interface AuthState {
   user: User | null;
   profile: UserProfile | null;
   role: Role;
+  /** True for the admin claim. Admins are also role 'support'. */
+  isAdmin: boolean;
+  /** False once the Eduvos registration list no longer includes this student. */
+  registered: boolean;
   /** True until the first auth state and profile load have settled. */
   initialising: boolean;
   /** True while a sign-in the user triggered is in flight. */
@@ -52,6 +56,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<Role>('student');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [registered, setRegistered] = useState(true);
   const [initialising, setInitialising] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -67,19 +73,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!nextUser) {
         setProfile(null);
         setRole('student');
+        setIsAdmin(false);
+        setRegistered(true);
         setInitialising(false);
         return;
       }
 
       void (async () => {
         try {
-          const nextRole = await getRole(nextUser);
+          const access = await getAccess(nextUser);
+          const nextRole = access.role;
           const nextProfile = await ensureUserProfile(nextUser, nextRole);
 
           if (currentUid.current !== nextUser.uid) {
             return; // a different user signed in while we were loading
           }
           setRole(nextRole);
+          setIsAdmin(access.isAdmin);
+          setRegistered(access.registration !== 'inactive');
           setProfile(nextProfile);
         } finally {
           if (currentUid.current === nextUser.uid) {
@@ -118,6 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       profile,
       role,
+      isAdmin,
+      registered,
       initialising,
       busy,
       profileComplete: isProfileComplete(profile),
@@ -131,6 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await logOutService();
         setProfile(null);
         setRole('student');
+        setIsAdmin(false);
+        setRegistered(true);
       },
 
       saveProfile: async (draft) => {
@@ -144,12 +159,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!user) {
           return;
         }
-        const nextRole = await getRole(user, true);
-        setRole(nextRole);
-        setProfile(await ensureUserProfile(user, nextRole));
+        const access = await getAccess(user, true);
+        setRole(access.role);
+        setIsAdmin(access.isAdmin);
+        setRegistered(access.registration !== 'inactive');
+        setProfile(await ensureUserProfile(user, access.role));
       },
     }),
-    [user, profile, role, initialising, busy, runSignIn],
+    [user, profile, role, isAdmin, registered, initialising, busy, runSignIn],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

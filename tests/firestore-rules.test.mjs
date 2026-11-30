@@ -337,3 +337,90 @@ describe('user profiles', () => {
     );
   });
 });
+
+describe('admin and registration', () => {
+  const ADMIN = { sub: 'admin-1', email: 'admin@eduvos.com', email_verified: true, admin: true };
+  const DEMOTED = { sub: 'staff-2', email: 'staff2@eduvos.com', email_verified: true };
+
+  async function seed(fn) {
+    await testEnv.withSecurityRulesDisabled(async (context) => fn(context.firestore()));
+  }
+
+  it('lets an admin promote someone to support staff', async () => {
+    await testEnv.clearFirestore();
+    const db = testEnv.authenticatedContext(ADMIN.sub, ADMIN).firestore();
+    await assertSucceeds(setDoc(doc(db, 'staff', DEMOTED.sub), { uid: DEMOTED.sub }));
+  });
+
+  it('stops a student or support agent creating staff entries', async () => {
+    const student = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    const agent = testEnv.authenticatedContext(AGENT.sub, AGENT).firestore();
+    await assertFails(setDoc(doc(student, 'staff', STUDENT.sub), { uid: STUDENT.sub }));
+    await assertFails(setDoc(doc(agent, 'staff', AGENT.sub), { uid: AGENT.sub }));
+  });
+
+  it('gives a staff-document holder the support queue, and takes it away on demotion', async () => {
+    await testEnv.clearFirestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, 'staff', DEMOTED.sub), { uid: DEMOTED.sub });
+      await setDoc(doc(db, 'tickets', 'ticket-1'), ticketFor(STUDENT.sub));
+    });
+    const db = testEnv.authenticatedContext(DEMOTED.sub, DEMOTED).firestore();
+    await assertSucceeds(getDoc(doc(db, 'tickets', 'ticket-1')));
+
+    await seed(async (admin) => deleteDoc(doc(admin, 'staff', DEMOTED.sub)));
+    await assertFails(getDoc(doc(db, 'tickets', 'ticket-1')));
+  });
+
+  it('lets only an admin touch the roster and config', async () => {
+    await testEnv.clearFirestore();
+    const admin = testEnv.authenticatedContext(ADMIN.sub, ADMIN).firestore();
+    const student = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    await assertSucceeds(setDoc(doc(admin, 'roster', STUDENT.email), { email: STUDENT.email }));
+    await assertSucceeds(setDoc(doc(admin, 'config', 'roster'), { enforced: true }));
+    await assertFails(setDoc(doc(student, 'roster', STUDENT.email), { email: STUDENT.email }));
+    await assertFails(setDoc(doc(student, 'config', 'roster'), { enforced: false }));
+  });
+
+  it('lets a student read only their own roster entry', async () => {
+    await testEnv.clearFirestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, 'roster', STUDENT.email), { email: STUDENT.email });
+      await setDoc(doc(db, 'roster', OTHER_STUDENT.email), { email: OTHER_STUDENT.email });
+    });
+    const db = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    await assertSucceeds(getDoc(doc(db, 'roster', STUDENT.email)));
+    await assertFails(getDoc(doc(db, 'roster', OTHER_STUDENT.email)));
+  });
+
+  it('ignores the roster until enforcement is switched on', async () => {
+    await testEnv.clearFirestore();
+    const db = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    await assertSucceeds(setDoc(doc(db, 'tickets', 'new-1'), ticketFor(STUDENT.sub)));
+  });
+
+  it('blocks a student who is not on the roster once enforcement is on', async () => {
+    await testEnv.clearFirestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, 'config', 'roster'), { enforced: true });
+      await setDoc(doc(db, 'roster', OTHER_STUDENT.email), { email: OTHER_STUDENT.email });
+      await setDoc(doc(db, 'tickets', 'ticket-1'), ticketFor(STUDENT.sub));
+    });
+    const db = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    await assertFails(getDoc(doc(db, 'tickets', 'ticket-1')));
+    await assertFails(setDoc(doc(db, 'tickets', 'new-1'), ticketFor(STUDENT.sub)));
+  });
+
+  it('still serves a registered student, and staff, while enforcement is on', async () => {
+    await testEnv.clearFirestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, 'config', 'roster'), { enforced: true });
+      await setDoc(doc(db, 'roster', STUDENT.email), { email: STUDENT.email });
+      await setDoc(doc(db, 'tickets', 'ticket-1'), ticketFor(STUDENT.sub));
+    });
+    const student = testEnv.authenticatedContext(STUDENT.sub, STUDENT).firestore();
+    const agent = testEnv.authenticatedContext(AGENT.sub, AGENT).firestore();
+    await assertSucceeds(getDoc(doc(student, 'tickets', 'ticket-1')));
+    await assertSucceeds(getDoc(doc(agent, 'tickets', 'ticket-1')));
+  });
+});

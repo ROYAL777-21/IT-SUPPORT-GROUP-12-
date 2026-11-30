@@ -4,6 +4,11 @@
  *
  *   node scripts/grant-support.mjs itdesk@eduvos.com
  *   node scripts/grant-support.mjs itdesk@eduvos.com --revoke
+ *   node scripts/grant-support.mjs you@eduvos.com --admin          (admin: also support)
+ *   node scripts/grant-support.mjs you@eduvos.com --admin --revoke
+ *
+ * Admins can then promote and demote other support staff from inside the app,
+ * so this script is only needed to create the first admin.
  *
  * The claim is what firestore.rules reads to decide who may work the shared
  * queue, and what authService.getRole() reads to decide which tabs to show.
@@ -31,9 +36,10 @@ import { readFileSync } from 'node:fs';
 
 const [, , email, ...flags] = process.argv;
 const revoke = flags.includes('--revoke');
+const admin = flags.includes('--admin');
 
 if (!email) {
-  console.error('Usage: node scripts/grant-support.mjs <email> [--revoke]');
+  console.error('Usage: node scripts/grant-support.mjs <email> [--admin] [--revoke]');
   process.exit(1);
 }
 
@@ -56,16 +62,17 @@ try {
   // Merge rather than replace: blowing away claims someone else set would be
   // a silent way to break a different feature later.
   const claims = { ...(user.customClaims ?? {}) };
+  const claim = admin ? 'admin' : 'support';
   if (revoke) {
-    delete claims.support;
+    delete claims[claim];
   } else {
-    claims.support = true;
+    claims[claim] = true;
   }
 
   await auth.setCustomUserClaims(user.uid, claims);
 
   console.log(
-    `${revoke ? 'Revoked' : 'Granted'} support for ${email} (${user.uid}).\n` +
+    `${revoke ? 'Revoked' : 'Granted'} ${claim} for ${email} (${user.uid}).\n` +
       'They must sign out and back in for it to take effect.',
   );
 } catch (error) {

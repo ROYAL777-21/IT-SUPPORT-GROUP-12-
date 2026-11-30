@@ -22,10 +22,35 @@ service cloud.firestore {
         && request.auth.token.email.matches('.*@(eduvos[.]com|vossie[.]net)$');
     }
 
-    // Support agents are marked with a custom claim set from a trusted
-    // environment (scripts/grant-support.ts) — never from the app.
+    // Admins are marked with a custom claim set from a trusted environment
+    // (`npm run grant-support -- <email> --admin`) — never from the app. This
+    // is the one role that cannot be handed out from inside the app, which is
+    // what stops an admin screen becoming a way to mint admins.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    // Support agents are admins, anyone with the `support` claim (the older
+    // script route), or anyone an admin has put in `staff/` from the app.
     function isSupportAgent() {
-      return isSignedIn() && request.auth.token.support == true;
+      return isAdmin()
+        || (isSignedIn() && request.auth.token.support == true)
+        || (isSignedIn()
+            && exists(/databases/$(database)/documents/staff/$(request.auth.uid)));
+    }
+
+    // Registration with Eduvos. Until an admin switches enforcement on, this
+    // is always true. Once on, a student must still be on the imported list;
+    // staff are exempt so they can never lock themselves out.
+    function rosterEnforced() {
+      return exists(/databases/$(database)/documents/config/roster)
+        && get(/databases/$(database)/documents/config/roster).data.get('enforced', false) == true;
+    }
+
+    function isRegistered() {
+      return isSupportAgent()
+        || !rosterEnforced()
+        || exists(/databases/$(database)/documents/roster/$(request.auth.token.email.lower()));
     }
 
     // Fields nobody may rewrite after creation. `createdBy` is the one the
@@ -67,12 +92,13 @@ service cloud.firestore {
       // Support reads the whole queue — that is what makes it a shared queue.
       // A student can only ever read their own, which is also why a student's
       // device never receives anyone else's rows to cache.
-      allow read: if isOwner() || isSupportAgent();
+      allow read: if (isOwner() && isRegistered()) || isSupportAgent();
 
       // A student may only create a ticket under their own uid, and only in
       // the 'open' state — they cannot log something pre-resolved. Nor may
       // they hand it to an agent on creation.
       allow create: if isInstitutionalEmail()
+                    && isRegistered()
                     && request.resource.data.createdBy == request.auth.uid
                     && request.resource.data.status == 'open'
                     && request.resource.data.get('assignedTo', null) == null;
@@ -85,6 +111,7 @@ service cloud.firestore {
                       isSupportAgent()
                       || (
                         isOwner()
+                        && isRegistered()
                         && request.resource.data.get('assignedTo', null)
                              == resource.data.get('assignedTo', null)
                         && request.resource.data.get('assignedToName', null)
@@ -92,7 +119,7 @@ service cloud.firestore {
                       )
                     );
 
-      allow delete: if isOwner() || isSupportAgent();
+      allow delete: if (isOwner() && isRegistered()) || isSupportAgent();
 
       match /comments/{commentId} {
         function parentTicket() {
@@ -100,11 +127,13 @@ service cloud.firestore {
         }
 
         allow read: if isSupportAgent()
-                    || (isSignedIn() && parentTicket().createdBy == request.auth.uid);
+                    || (isSignedIn() && isRegistered()
+                        && parentTicket().createdBy == request.auth.uid);
 
         allow create: if isSignedIn()
                       && request.resource.data.authorId == request.auth.uid
-                      && (isSupportAgent() || parentTicket().createdBy == request.auth.uid)
+                      && (isSupportAgent()
+                          || (isRegistered() && parentTicket().createdBy == request.auth.uid))
                       // Only support may post a comment marked as from support.
                       // Without this a student could impersonate the IT desk in
                       // their own thread.
@@ -113,6 +142,32 @@ service cloud.firestore {
         // Comments are an audit trail — no edits, no deletions.
         allow update, delete: if false;
       }
+    }
+
+    // --- Admin-managed data -------------------------------------------------
+
+    // Presence of a document here is what makes someone support staff. A
+    // person may read their own entry (the app asks on sign-in); only an
+    // admin may create or remove one.
+    match /staff/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if isSupportAgent();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // The list of currently registered students, imported by an admin.
+    // A student may read only their own entry, so the app can explain why
+    // they have been locked out instead of showing a bare permission error.
+    match /roster/{emailKey} {
+      allow get: if isAdmin()
+                 || (isSignedIn() && emailKey == request.auth.token.email.lower());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /config/{docId} {
+      allow read: if isInstitutionalEmail();
+      allow write: if isAdmin();
     }
   }
 }

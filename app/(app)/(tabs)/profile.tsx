@@ -25,7 +25,7 @@ const PROVIDER_LABELS: Record<AuthProviderId, string> = {
 };
 
 export default function ProfileScreen() {
-  const { user, profile, role, signOut } = useAuth();
+  const { user, profile, role, isAdmin, signOut } = useAuth();
   const { pending, syncing, online, lastResult, refresh } = useSync();
   const { colors, spacing } = useTheme();
 
@@ -85,7 +85,7 @@ export default function ProfileScreen() {
               <View style={[styles.row, { gap: spacing.xs, marginTop: spacing.xs }]}>
                 <Ionicons name="shield-checkmark" size={14} color={colors.success} />
                 <Text variant="caption" style={{ color: colors.success }}>
-                  IT Support
+                  {isAdmin ? 'Admin' : 'IT Support'}
                 </Text>
               </View>
             ) : null}

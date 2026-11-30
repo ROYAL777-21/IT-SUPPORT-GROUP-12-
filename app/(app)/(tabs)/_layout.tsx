@@ -5,7 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/theme';
 
 export default function TabsLayout() {
-  const { role } = useAuth();
+  const { role, isAdmin } = useAuth();
   const { colors } = useTheme();
   const isSupport = role === 'support';
 
@@ -58,6 +58,18 @@ export default function TabsLayout() {
             tabBarLabel: 'Queue',
             tabBarIcon: ({ color, size }) => (
               <Ionicons name="list-outline" size={size} color={color} />
+            ),
+          }}
+        />
+      </Tabs.Protected>
+
+      <Tabs.Protected guard={isAdmin}>
+        <Tabs.Screen
+          name="admin"
+          options={{
+            title: 'Admin',
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="settings-outline" size={size} color={color} />
             ),
           }}
         />

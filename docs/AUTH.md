@@ -86,6 +86,31 @@ covers exactly that case.
 
 ## Roles
 
+There are three levels: **student**, **support** and **admin**.
+
+- **Admin** is a custom claim (`admin: true`) set only from a trusted
+  environment: `npm run grant-support -- you@eduvos.com --admin`. It cannot be
+  granted from inside the app, so the admin screen can never be used to mint
+  admins. An admin is also support.
+- **Support** is any of: the admin claim, the older `support` claim, or a
+  `staff/{uid}` document. Admins create and delete those documents from the
+  **Admin → Staff** screen, so promoting and demoting needs no server code (the
+  project is on the free Spark plan). Demotion takes effect on the next request
+  because `firestore.rules` looks the document up each time; it does not wait
+  for a cached token to expire. Anyone given support through the old script
+  claim must still be removed with `--revoke`.
+- **Registration check.** Admin → Registrations imports the list of currently
+  registered Eduvos students (paste emails or a CSV) into `roster/`. Importing
+  *replaces* the list, so students who are no longer on it drop off. Once an
+  admin turns checking on (`config/roster.enforced`), a student not on the list
+  is refused by the rules and sees a "Registration not confirmed" screen. Staff
+  are never affected. Checking is off until switched on, and cannot be turned on
+  with an empty list. There is no live Eduvos feed: the list has to be imported
+  again whenever registrations change.
+
+The notes below describe the original support claim, which still works.
+
+
 There is one role that matters: `support`. It is a **custom claim** on the
 Firebase ID token, set only from a trusted environment:
 

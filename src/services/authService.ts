@@ -17,7 +17,9 @@ import {
 
 import { getFirebaseAuth, isFirebaseConfigured } from '@/config/firebase';
 import { resetDatabase } from '@/db/database';
+import type { RegistrationStatus } from '@/models/admin';
 import type { AuthProviderId, Role } from '@/models/user';
+import { getRegistrationStatus, hasStaffEntry } from './adminService';
 
 /**
  * Institutional email domains. Both sign-in paths are restricted to them so
@@ -287,13 +289,41 @@ export function observeAuth(callback: (user: User | null) => void): () => void {
  * be up to an hour stale otherwise.
  */
 export async function getRole(user: User, forceRefresh = false): Promise<Role> {
+  return (await getAccess(user, forceRefresh)).role;
+}
+
+export interface Access {
+  role: Role;
+  /** True only for the `admin` custom claim; implies role === 'support'. */
+  isAdmin: boolean;
+  /** 'inactive' once an admin has enforced the roster and this student is not on it. */
+  registration: RegistrationStatus;
+}
+
+/**
+ * Works out what this account may do. Support comes from the older `support`
+ * claim, the `admin` claim, or a `staff/{uid}` document an admin created in
+ * the app. Registration is only ever checked for students.
+ */
+export async function getAccess(user: User, forceRefresh = false): Promise<Access> {
   try {
     const token = await getIdTokenResult(user, forceRefresh);
-    return token.claims.support === true ? 'support' : 'student';
+    const isAdmin = token.claims.admin === true;
+    const isSupport =
+      isAdmin || token.claims.support === true || (await hasStaffEntry(user.uid));
+
+    if (isSupport) {
+      return { role: 'support', isAdmin, registration: 'active' };
+    }
+    return {
+      role: 'student',
+      isAdmin: false,
+      registration: user.email ? await getRegistrationStatus(user.email) : 'unknown',
+    };
   } catch {
     // Offline, or the token could not be refreshed. Fail closed: the least
     // privileged answer is the safe one.
-    return 'student';
+    return { role: 'student', isAdmin: false, registration: 'unknown' };
   }
 }
 

@@ -1,14 +1,29 @@
 import { Redirect, Stack } from 'expo-router';
 
+import { EmptyState, Screen } from '@/components';
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/theme';
 
 export default function AppLayout() {
-  const { user, profileComplete } = useAuth();
+  const { user, profileComplete, registered, signOut } = useAuth();
   const { colors } = useTheme();
 
   if (!user) {
     return <Redirect href="/(auth)/sign-in" />;
+  }
+
+  if (!registered) {
+    return (
+      <Screen>
+        <EmptyState
+          icon="school-outline"
+          title="Registration not confirmed"
+          message="Your email address is no longer on the current Eduvos registration list, so your tickets are not available. If you think this is a mistake, contact the Eduvos IT desk."
+          actionTitle="Sign out"
+          onAction={() => void signOut()}
+        />
+      </Screen>
+    );
   }
 
   return (
